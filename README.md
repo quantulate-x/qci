@@ -20,7 +20,7 @@ Measurement and reset shapes are represented and validated, but the IR-0 runner 
 - Qubit 0 is the least-significant state-vector bit.
 - targets[0] is the least-significant bit in the gate-local basis.
 - Operations execute in array order.
-- Gate parameters are finite binary64 radians.
+- Rotation parameters use the explicit angle.f64.rad type and finite binary64 radians.
 - Controlled-X is X with a positive control.
 
 ## Development
