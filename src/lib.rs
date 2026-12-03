@@ -64,6 +64,43 @@ impl Circuit {
         Ok(())
     }
 
+    /// Validates the circuit against a backend's declared capabilities.
+    /// This is a preflight check; it does not allocate state or begin execution.
+    pub fn validate_for_backend(&self, capabilities: &BackendCapabilities) -> Result<(), ValidationError> {
+        let supported_features: Vec<&str> = capabilities.supported_features.iter().map(String::as_str).collect();
+        self.validate_with_features(&supported_features)?;
+        for (operation, op) in self.operations.iter().enumerate() {
+            match op {
+                Operation::Gate(gate) => {
+                    if !capabilities.supported_gates.contains(&gate.gate) {
+                        return Err(ValidationError::BackendUnsupportedGate { operation, gate: gate.gate });
+                    }
+                    let arity = gate.gate.arity();
+                    if arity > capabilities.max_gate_arity {
+                        return Err(ValidationError::BackendGateArityExceeded {
+                            operation, maximum: capabilities.max_gate_arity, actual: arity,
+                        });
+                    }
+                    if !gate.controls.is_empty() && !capabilities.supports_controls {
+                        return Err(ValidationError::BackendControlsUnsupported(operation));
+                    }
+                    if gate.controls.iter().any(|control| !control.value)
+                        && !capabilities.supports_negative_controls {
+                        return Err(ValidationError::BackendNegativeControlsUnsupported(operation));
+                    }
+                }
+                Operation::Measure { .. } if !capabilities.supports_measurement => {
+                    return Err(ValidationError::BackendMeasurementUnsupported(operation));
+                }
+                Operation::Reset { .. } if !capabilities.supports_reset => {
+                    return Err(ValidationError::BackendResetUnsupported(operation));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn to_json(&self) -> Result<String, serde_json::Error> { serde_json::to_string_pretty(self) }
 
     pub fn from_json(input: &str) -> Result<Self, DecodeError> {
@@ -109,6 +146,26 @@ impl GateOperation {
         Self { gate, targets, params: vec![], controls: vec![], op_id: None }
     }
 
+    /// Conservatively classifies this operation as Clifford.
+    ///
+    /// Controlled Pauli operations with at most one control are Clifford.
+    /// Controlled non-Pauli gates and multi-controlled operations are not
+    /// classified as Clifford by this initial classifier.
+    pub fn is_clifford(&self) -> bool {
+        if self.controls.is_empty() {
+            return match self.gate {
+                Gate::Rx | Gate::Ry | Gate::Rz => {
+                    let Some(parameter) = self.params.first() else { return false };
+                    let quarter_turns = parameter.value / std::f64::consts::FRAC_PI_2;
+                    (quarter_turns - quarter_turns.round()).abs()
+                        <= 16.0 * f64::EPSILON * quarter_turns.abs().max(1.0)
+                }
+                gate => gate.is_clifford(),
+            };
+        }
+        self.controls.len() == 1 && matches!(self.gate, Gate::I | Gate::X | Gate::Y | Gate::Z)
+    }
+
     fn validate(&self, count: u32, operation: usize) -> Result<(), ValidationError> {
         if self.targets.len() != self.gate.arity() {
             return Err(ValidationError::InvalidGateArity { operation, gate: self.gate, expected: self.gate.arity(), actual: self.targets.len() });
@@ -148,6 +205,53 @@ pub enum Gate {
 impl Gate {
     pub fn arity(self) -> usize { match self { Self::Cz | Self::Swap => 2, _ => 1 } }
     pub fn parameter_count(self) -> usize { match self { Self::Rx | Self::Ry | Self::Rz => 1, _ => 0 } }
+
+    /// Returns whether the gate is Clifford for every valid parameter value.
+    /// Parameterized rotations are handled by GateOperation::is_clifford.
+    pub fn is_clifford(self) -> bool {
+        matches!(self, Self::I | Self::X | Self::Y | Self::Z | Self::H |
+            Self::S | Self::Sdg | Self::Cz | Self::Swap)
+    }
+}
+
+/// Declares the semantic capabilities of a backend before circuit dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendCapabilities {
+    pub supported_gates: Vec<Gate>,
+    pub max_gate_arity: usize,
+    pub supports_controls: bool,
+    pub supports_negative_controls: bool,
+    pub supports_measurement: bool,
+    pub supports_reset: bool,
+    pub supported_features: Vec<String>,
+}
+
+impl BackendCapabilities {
+    /// A small exact state-vector profile matching the reference runner.
+    pub fn statevector_reference() -> Self {
+        Self {
+            supported_gates: vec![
+                Gate::I, Gate::X, Gate::Y, Gate::Z, Gate::H, Gate::S, Gate::Sdg,
+                Gate::T, Gate::Tdg, Gate::Rx, Gate::Ry, Gate::Rz, Gate::Cz, Gate::Swap,
+            ],
+            max_gate_arity: 2,
+            supports_controls: true,
+            supports_negative_controls: true,
+            supports_measurement: false,
+            supports_reset: false,
+            supported_features: vec![],
+        }
+    }
+
+    /// A trajectory-capable profile matching the initial Rust runner.
+    pub fn trajectory_reference() -> Self {
+        Self {
+            supports_measurement: true,
+            supports_reset: true,
+            supported_features: vec!["dynamic.measurement".into(), "dynamic.reset".into()],
+            ..Self::statevector_reference()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +289,18 @@ pub enum ValidationError {
     #[error("operation {operation}: {gate:?} expects {expected} parameters, got {actual}")] InvalidParameterCount { operation: usize, gate: Gate, expected: usize, actual: usize },
     #[error("operation {operation}: {gate:?} has a non-finite parameter")] NonFiniteParameter { operation: usize, gate: Gate },
     #[error("duplicate operation id: {0}")] DuplicateOperationId(String),
+    #[error("backend does not support gate {gate:?} at operation {operation}")]
+    BackendUnsupportedGate { operation: usize, gate: Gate },
+    #[error("backend maximum gate arity is {maximum}, but operation {operation} requires {actual}")]
+    BackendGateArityExceeded { operation: usize, maximum: usize, actual: usize },
+    #[error("backend does not support controls at operation {0}")]
+    BackendControlsUnsupported(usize),
+    #[error("backend does not support negative controls at operation {0}")]
+    BackendNegativeControlsUnsupported(usize),
+    #[error("backend does not support measurement at operation {0}")]
+    BackendMeasurementUnsupported(usize),
+    #[error("backend does not support reset at operation {0}")]
+    BackendResetUnsupported(usize),
 }
 
 #[derive(Debug, Error)]
@@ -546,6 +662,64 @@ mod tests {
         let mut c = Circuit::new(1);
         c.required_features.push("dynamic.classical_if".into());
         assert!(matches!(run_trajectory(&c, 1), Err(ExecutionError::InvalidCircuit(ValidationError::UnsupportedFeature(_)))));
+    }
+
+    #[test]
+    fn clifford_classifier_handles_fixed_gates_rotations_and_controls() {
+        for gate in [Gate::I, Gate::X, Gate::Y, Gate::Z, Gate::H, Gate::S, Gate::Sdg, Gate::Cz, Gate::Swap] {
+            assert!(GateOperation::new(gate, vec![0; gate.arity()]).is_clifford(), "{gate:?}");
+        }
+        assert!(!Gate::T.is_clifford());
+        assert!(!Gate::Tdg.is_clifford());
+
+        let mut rx = GateOperation::new(Gate::Rx, vec![0]);
+        rx.params.push(Parameter::angle_radians(std::f64::consts::FRAC_PI_2));
+        assert!(rx.is_clifford());
+        rx.params[0].value = 0.37;
+        assert!(!rx.is_clifford());
+
+        let mut cx = GateOperation::new(Gate::X, vec![1]);
+        cx.controls.push(Control { qubit: 0, value: true });
+        assert!(cx.is_clifford());
+        let mut ccx = cx.clone();
+        ccx.controls.push(Control { qubit: 2, value: true });
+        assert!(!ccx.is_clifford());
+        let mut controlled_h = GateOperation::new(Gate::H, vec![1]);
+        controlled_h.controls.push(Control { qubit: 0, value: true });
+        assert!(!controlled_h.is_clifford());
+    }
+
+    #[test]
+    fn backend_capabilities_reject_unsupported_operations_before_execution() {
+        let mut circuit = Circuit::new(2);
+        circuit.num_clbits = 1;
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        assert!(matches!(
+            circuit.validate_for_backend(&BackendCapabilities::statevector_reference()),
+            Err(ValidationError::BackendMeasurementUnsupported(1))
+        ));
+        assert!(circuit.validate_for_backend(&BackendCapabilities::trajectory_reference()).is_ok());
+
+        let mut unsupported = Circuit::new(1);
+        unsupported.operations.push(Operation::Gate(GateOperation::new(Gate::T, vec![0])));
+        let mut profile = BackendCapabilities::statevector_reference();
+        profile.supported_gates.retain(|gate| *gate != Gate::T);
+        assert!(matches!(
+            unsupported.validate_for_backend(&profile),
+            Err(ValidationError::BackendUnsupportedGate { gate: Gate::T, .. })
+        ));
+
+        let mut negative = Circuit::new(2);
+        let mut x = GateOperation::new(Gate::X, vec![1]);
+        x.controls.push(Control { qubit: 0, value: false });
+        negative.operations.push(Operation::Gate(x));
+        let mut profile = BackendCapabilities::statevector_reference();
+        profile.supports_negative_controls = false;
+        assert!(matches!(
+            negative.validate_for_backend(&profile),
+            Err(ValidationError::BackendNegativeControlsUnsupported(0))
+        ));
     }
 
     #[test] fn control_json_uses_specification_field_name() {
