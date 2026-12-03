@@ -3,8 +3,8 @@
   "num_qubits": 2,
   "num_clbits": 0,
   "operations": [
-    { "kind": "gate", "gate": "h", "targets": [0] },
-    { "kind": "gate", "gate": "x", "targets": [1], "controls": [{ "qubit": 0, "value": true }] },
+    { "kind": "gate", "gate": "H", "targets": [0] },
+    { "kind": "gate", "gate": "X", "targets": [1], "controls": [{ "qubit": 0, "value": true }] },
     { "kind": "barrier", "qubits": [] }
   ]
 }
