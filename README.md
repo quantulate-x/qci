@@ -1,0 +1,30 @@
+# Quantulatex QCI
+
+Rust implementation of the Quantulatex Circuit Intermediate Representation.
+
+QCI is Quantulatex's own language-neutral circuit IR. It is distinct from the LLVM-based QIR specification maintained by the QIR Alliance; this crate does not claim QIR Alliance conformance.
+
+## Initial implementation scope
+
+- Versioned circuit and operation types for schema 1.0.
+- Gate set: I, X, Y, Z, H, S, Sdg, T, Tdg, Rx, Ry, Rz, Cz, and Swap.
+- Ordered targets and positive or negative controls.
+- Validation of indices, arity, parameter counts and finiteness, duplicate operands, and duplicate operation IDs.
+- Pretty-JSON serialization and validated round-trip parsing.
+- Small exact state-vector reference runner for unitary gates and barriers.
+
+Measurement and reset shapes are represented and validated, but the IR-0 runner rejects them. Dynamic if operations, symbolic parameters, and binary transport are not implemented.
+
+## Conventions
+
+- Qubit 0 is the least-significant state-vector bit.
+- targets[0] is the least-significant bit in the gate-local basis.
+- Operations execute in array order.
+- Gate parameters are finite binary64 radians.
+- Controlled-X is X with a positive control.
+
+## Development
+
+Run cargo test, cargo fmt --check, and cargo clippy --all-targets --all-features -- -D warnings.
+
+See the QCI specification in the Quantulatex docs repository for the normative contract.
