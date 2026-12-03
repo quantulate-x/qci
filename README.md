@@ -8,7 +8,7 @@ QCI is Quantulatex's own language-neutral circuit IR. It is distinct from the LL
 
 - Versioned circuit and operation types for schema 1.0.
 - Gate set: I, X, Y, Z, H, S, Sdg, T, Tdg, Rx, Ry, Rz, Cz, and Swap.
-- Ordered targets and positive or negative controls.
+- Ordered targets and positive or negative controls serialized with the `required_value` field.
 - Validation of indices, arity, parameter counts and finiteness, duplicate operands, and duplicate operation IDs.
 - Pretty-JSON serialization and validated round-trip parsing.
 - Small exact state-vector reference runner for unitary gates and barriers.
