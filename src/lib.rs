@@ -1,0 +1,284 @@
+use num_complex::Complex64;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use thiserror::Error;
+
+pub const IR_VERSION: &str = "1.0";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Circuit {
+    pub ir_version: String,
+    pub num_qubits: u32,
+    #[serde(default)]
+    pub num_clbits: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_features: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_features: Vec<String>,
+    pub operations: Vec<Operation>,
+}
+
+impl Circuit {
+    pub fn new(num_qubits: u32) -> Self {
+        Self { ir_version: IR_VERSION.into(), num_qubits, num_clbits: 0,
+            required_features: vec![], optional_features: vec![], operations: vec![] }
+    }
+
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.ir_version != IR_VERSION {
+            return Err(ValidationError::InvalidVersion(self.ir_version.clone()));
+        }
+        for feature in &self.required_features {
+            return Err(ValidationError::UnsupportedFeature(feature.clone()));
+        }
+        let mut ids = HashSet::new();
+        for (index, op) in self.operations.iter().enumerate() {
+            if let Some(id) = op.op_id() {
+                if !ids.insert(id) { return Err(ValidationError::DuplicateOperationId(id.into())); }
+            }
+            match op {
+                Operation::Gate(g) => g.validate(self.num_qubits, index)?,
+                Operation::Barrier { qubits, .. } => {
+                    let mut seen = HashSet::new();
+                    for &q in qubits {
+                        check_qubit(q, self.num_qubits, index)?;
+                        if !seen.insert(q) { return Err(ValidationError::DuplicateOperand { operation: index, qubit: q }); }
+                    }
+                }
+                Operation::Measure { qubit, target, .. } => {
+                    check_qubit(*qubit, self.num_qubits, index)?;
+                    if *target >= self.num_clbits {
+                        return Err(ValidationError::ClassicalBitOutOfRange { operation: index, bit: *target, count: self.num_clbits });
+                    }
+                }
+                Operation::Reset { qubit, .. } => check_qubit(*qubit, self.num_qubits, index)?,
+            }
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Result<String, serde_json::Error> { serde_json::to_string_pretty(self) }
+
+    pub fn from_json(input: &str) -> Result<Self, DecodeError> {
+        let circuit: Self = serde_json::from_str(input)?;
+        circuit.validate()?;
+        Ok(circuit)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    Gate(GateOperation),
+    Measure { qubit: u32, target: u32, #[serde(default, skip_serializing_if = "Option::is_none")] op_id: Option<String> },
+    Reset { qubit: u32, #[serde(default, skip_serializing_if = "Option::is_none")] op_id: Option<String> },
+    Barrier { #[serde(default)] qubits: Vec<u32>, #[serde(default, skip_serializing_if = "Option::is_none")] op_id: Option<String> },
+}
+
+impl Operation {
+    pub fn op_id(&self) -> Option<&str> {
+        match self {
+            Self::Gate(g) => g.op_id.as_deref(),
+            Self::Measure { op_id, .. } | Self::Reset { op_id, .. } | Self::Barrier { op_id, .. } => op_id.as_deref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GateOperation {
+    pub gate: Gate,
+    pub targets: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<Control>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op_id: Option<String>,
+}
+
+impl GateOperation {
+    pub fn new(gate: Gate, targets: Vec<u32>) -> Self {
+        Self { gate, targets, params: vec![], controls: vec![], op_id: None }
+    }
+
+    fn validate(&self, count: u32, operation: usize) -> Result<(), ValidationError> {
+        if self.targets.len() != self.gate.arity() {
+            return Err(ValidationError::InvalidGateArity { operation, gate: self.gate, expected: self.gate.arity(), actual: self.targets.len() });
+        }
+        if self.params.len() != self.gate.parameter_count() {
+            return Err(ValidationError::InvalidParameterCount { operation, gate: self.gate, expected: self.gate.parameter_count(), actual: self.params.len() });
+        }
+        if self.params.iter().any(|p| !p.is_finite()) {
+            return Err(ValidationError::NonFiniteParameter { operation, gate: self.gate });
+        }
+        let mut seen = HashSet::new();
+        for &q in &self.targets {
+            check_qubit(q, count, operation)?;
+            if !seen.insert(q) { return Err(ValidationError::DuplicateOperand { operation, qubit: q }); }
+        }
+        for control in &self.controls {
+            check_qubit(control.qubit, count, operation)?;
+            if !seen.insert(control.qubit) { return Err(ValidationError::DuplicateOperand { operation, qubit: control.qubit }); }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gate { I, X, Y, Z, H, S, Sdg, T, Tdg, Rx, Ry, Rz, Cz, Swap }
+
+impl Gate {
+    pub fn arity(self) -> usize { match self { Self::Cz | Self::Swap => 2, _ => 1 } }
+    pub fn parameter_count(self) -> usize { match self { Self::Rx | Self::Ry | Self::Rz => 1, _ => 0 } }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Control { pub qubit: u32, pub value: bool }
+
+#[derive(Debug, Error, Clone, PartialEq)]
+pub enum ValidationError {
+    #[error("unsupported IR version: {0}")] InvalidVersion(String),
+    #[error("unsupported required feature: {0}")] UnsupportedFeature(String),
+    #[error("operation {operation}: qubit {qubit} outside 0..{count}")] QubitOutOfRange { operation: usize, qubit: u32, count: u32 },
+    #[error("operation {operation}: classical bit {bit} outside 0..{count}")] ClassicalBitOutOfRange { operation: usize, bit: u32, count: u32 },
+    #[error("operation {operation}: duplicate qubit operand {qubit}")] DuplicateOperand { operation: usize, qubit: u32 },
+    #[error("operation {operation}: {gate:?} expects {expected} targets, got {actual}")] InvalidGateArity { operation: usize, gate: Gate, expected: usize, actual: usize },
+    #[error("operation {operation}: {gate:?} expects {expected} parameters, got {actual}")] InvalidParameterCount { operation: usize, gate: Gate, expected: usize, actual: usize },
+    #[error("operation {operation}: {gate:?} has a non-finite parameter")] NonFiniteParameter { operation: usize, gate: Gate },
+    #[error("duplicate operation id: {0}")] DuplicateOperationId(String),
+}
+
+#[derive(Debug, Error)]
+pub enum DecodeError {
+    #[error("invalid QCI JSON: {0}")] Json(#[from] serde_json::Error),
+    #[error("invalid QCI circuit: {0}")] Validation(#[from] ValidationError),
+}
+
+fn check_qubit(q: u32, count: u32, operation: usize) -> Result<(), ValidationError> {
+    if q >= count { Err(ValidationError::QubitOutOfRange { operation, qubit: q, count }) } else { Ok(()) }
+}
+
+#[derive(Debug, Error)]
+pub enum ExecutionError {
+    #[error("cannot allocate state vector for {0} qubits")] TooManyQubits(u32),
+    #[error("operation {0}: measurement/reset is not supported by the IR-0 reference runner")] UnsupportedOperation(usize),
+}
+
+/// Exact small state-vector reference runner. Qubit 0 is the least-significant bit.
+pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionError> {
+    circuit.validate().expect("runner requires a valid circuit");
+    if circuit.num_qubits >= usize::BITS { return Err(ExecutionError::TooManyQubits(circuit.num_qubits)); }
+    let size = 1usize.checked_shl(circuit.num_qubits).ok_or(ExecutionError::TooManyQubits(circuit.num_qubits))?;
+    let mut state = vec![Complex64::new(0.0, 0.0); size];
+    state[0] = Complex64::new(1.0, 0.0);
+    for (index, op) in circuit.operations.iter().enumerate() {
+        match op {
+            Operation::Gate(g) => apply_gate(&mut state, g),
+            Operation::Barrier { .. } => {},
+            Operation::Measure { .. } | Operation::Reset { .. } => return Err(ExecutionError::UnsupportedOperation(index)),
+        }
+    }
+    Ok(state)
+}
+
+fn controls_match(index: usize, controls: &[Control]) -> bool {
+    controls.iter().all(|c| (((index >> c.qubit) & 1) != 0) == c.value)
+}
+
+fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
+    let a = op.targets[0] as usize;
+    match op.gate {
+        Gate::Cz => {
+            let b = op.targets[1] as usize;
+            for i in 0..state.len() {
+                if ((i >> a) & 1) == 1 && ((i >> b) & 1) == 1 && controls_match(i, &op.controls) { state[i] = -state[i]; }
+            }
+        }
+        Gate::Swap => {
+            let b = op.targets[1] as usize;
+            for i in 0..state.len() {
+                if ((i >> a) & 1) == 0 && ((i >> b) & 1) == 1 && controls_match(i, &op.controls) {
+                    state.swap(i, i ^ (1usize << a) ^ (1usize << b));
+                }
+            }
+        }
+        gate => {
+            let m = matrix(gate, op.params.first().copied().unwrap_or(0.0));
+            let mask = 1usize << a;
+            for base in 0..state.len() {
+                if base & mask == 0 && controls_match(base, &op.controls) {
+                    let i0 = base; let i1 = base | mask;
+                    let v0 = state[i0]; let v1 = state[i1];
+                    state[i0] = m[0][0] * v0 + m[0][1] * v1;
+                    state[i1] = m[1][0] * v0 + m[1][1] * v1;
+                }
+            }
+        }
+    }
+}
+
+fn matrix(g: Gate, theta: f64) -> [[Complex64; 2]; 2] {
+    let z = Complex64::new(0.0, 0.0); let o = Complex64::new(1.0, 0.0);
+    let i = Complex64::new(0.0, 1.0); let mi = -i;
+    match g {
+        Gate::I => [[o,z],[z,o]], Gate::X => [[z,o],[o,z]], Gate::Y => [[z,mi],[i,z]],
+        Gate::Z => [[o,z],[z,-o]],
+        Gate::H => { let h = Complex64::new(std::f64::consts::FRAC_1_SQRT_2,0.0); [[h,h],[h,-h]] },
+        Gate::S => [[o,z],[z,i]], Gate::Sdg => [[o,z],[z,-i]],
+        Gate::T => [[o,z],[z,Complex64::from_polar(1.0,std::f64::consts::FRAC_PI_4)]],
+        Gate::Tdg => [[o,z],[z,Complex64::from_polar(1.0,-std::f64::consts::FRAC_PI_4)]],
+        Gate::Rx => { let c=(theta/2.0).cos(); let s=(theta/2.0).sin(); let a=Complex64::new(c,0.0); let b=Complex64::new(0.0,-s); [[a,b],[b,a]] },
+        Gate::Ry => { let c=(theta/2.0).cos(); let s=(theta/2.0).sin(); [[Complex64::new(c,0.0),Complex64::new(-s,0.0)],[Complex64::new(s,0.0),Complex64::new(c,0.0)]] },
+        Gate::Rz => [[Complex64::from_polar(1.0,-theta/2.0),z],[z,Complex64::from_polar(1.0,theta/2.0)]],
+        Gate::Cz | Gate::Swap => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn close(a: Complex64, b: Complex64) { assert!((a-b).norm() < 1e-12, "{a:?} != {b:?}"); }
+
+    #[test] fn q0_is_lsb() {
+        let mut c=Circuit::new(2); c.operations.push(Operation::Gate(GateOperation::new(Gate::X,vec![0])));
+        let s=run_statevector(&c).unwrap(); close(s[1],Complex64::new(1.0,0.0)); close(s[0],Complex64::new(0.0,0.0));
+    }
+    #[test] fn controlled_x_respects_control() {
+        let mut c=Circuit::new(2); c.operations.push(Operation::Gate(GateOperation::new(Gate::X,vec![0])));
+        let mut x=GateOperation::new(Gate::X,vec![1]); x.controls.push(Control{qubit:0,value:true});
+        c.operations.push(Operation::Gate(x)); let s=run_statevector(&c).unwrap(); close(s[3],Complex64::new(1.0,0.0));
+    }
+    #[test] fn json_round_trip_preserves_operation_and_target_order() {
+        let mut c=Circuit::new(3); c.operations.push(Operation::Gate(GateOperation::new(Gate::Swap,vec![2,0])));
+        let json=c.to_json().unwrap(); let decoded=Circuit::from_json(&json).unwrap(); assert_eq!(decoded,c);
+        assert!(json.find("[\n        2,\n        0").is_some());
+    }
+    #[test] fn rejects_bad_arity_duplicates_ranges_and_parameters() {
+        let mut c=Circuit::new(2); c.operations.push(Operation::Gate(GateOperation::new(Gate::Cz,vec![0])));
+        assert!(matches!(c.validate(),Err(ValidationError::InvalidGateArity{..})));
+        let mut c=Circuit::new(2); c.operations.push(Operation::Gate(GateOperation::new(Gate::Swap,vec![0,0])));
+        assert!(matches!(c.validate(),Err(ValidationError::DuplicateOperand{..})));
+        let mut c=Circuit::new(1); let mut rx=GateOperation::new(Gate::Rx,vec![0]); rx.params.push(f64::NAN);
+        c.operations.push(Operation::Gate(rx)); assert!(matches!(c.validate(),Err(ValidationError::NonFiniteParameter{..})));
+        let mut c=Circuit::new(1); c.operations.push(Operation::Gate(GateOperation::new(Gate::X,vec![1])));
+        assert!(matches!(c.validate(),Err(ValidationError::QubitOutOfRange{..})));
+    }
+    #[test] fn rejects_duplicate_controls_and_op_ids() {
+        let mut c=Circuit::new(2); let mut x=GateOperation::new(Gate::X,vec![0]); x.controls.push(Control{qubit:0,value:true});
+        c.operations.push(Operation::Gate(x)); assert!(matches!(c.validate(),Err(ValidationError::DuplicateOperand{..})));
+        let mut c=Circuit::new(1); let mut a=GateOperation::new(Gate::X,vec![0]); a.op_id=Some("dup".into());
+        let mut b=GateOperation::new(Gate::H,vec![0]); b.op_id=Some("dup".into());
+        c.operations=vec![Operation::Gate(a),Operation::Gate(b)]; assert!(matches!(c.validate(),Err(ValidationError::DuplicateOperationId(_))));
+    }
+    #[test] fn barrier_is_noop_and_measurement_is_not_executed() {
+        let mut c=Circuit::new(1); c.operations.push(Operation::Barrier{qubits:vec![],op_id:None});
+        c.operations.push(Operation::Gate(GateOperation::new(Gate::X,vec![0])));
+        close(run_statevector(&c).unwrap()[1],Complex64::new(1.0,0.0));
+        let mut m=Circuit::new(1); m.num_clbits=1; m.operations.push(Operation::Measure{qubit:0,target:0,op_id:None});
+        assert!(matches!(run_statevector(&m),Err(ExecutionError::UnsupportedOperation(0))));
+    }
+}
