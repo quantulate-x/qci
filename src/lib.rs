@@ -127,8 +127,17 @@ impl GateOperation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Gate { I, X, Y, Z, H, S, Sdg, T, Tdg, Rx, Ry, Rz, Cz, Swap }
+pub enum Gate {
+    I, X, Y, Z, H, S,
+    #[serde(rename = "Sdg")] Sdg,
+    T,
+    #[serde(rename = "Tdg")] Tdg,
+    #[serde(rename = "RX")] Rx,
+    #[serde(rename = "RY")] Ry,
+    #[serde(rename = "RZ")] Rz,
+    #[serde(rename = "CZ")] Cz,
+    #[serde(rename = "SWAP")] Swap,
+}
 
 impl Gate {
     pub fn arity(self) -> usize { match self { Self::Cz | Self::Swap => 2, _ => 1 } }
