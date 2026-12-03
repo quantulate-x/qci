@@ -11,9 +11,10 @@ QCI is Quantulatex's own language-neutral circuit IR. It is distinct from the LL
 - Ordered targets and positive or negative controls serialized with the `required_value` field.
 - Validation of indices, arity, parameter counts and finiteness, duplicate operands, and duplicate operation IDs.
 - Pretty-JSON serialization and validated round-trip parsing.
-- Small exact state-vector reference runner for unitary gates and barriers.
+- Exact state-vector reference runner for unitary gates and barriers.
+- Seeded single-trajectory execution with Z-basis measurement, classical-bit overwrite, and reset.
 
-Measurement and reset shapes are represented and validated, but the IR-0 runner rejects them. Dynamic if operations, symbolic parameters, and binary transport are not implemented.
+The trajectory runner uses a versioned SplitMix64 seed stream for deterministic replay within this reference implementation. Dynamic if operations, symbolic parameters, and binary transport are not implemented.
 
 ## Conventions
 
