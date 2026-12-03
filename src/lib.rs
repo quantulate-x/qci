@@ -203,6 +203,11 @@ pub enum ExecutionError {
 pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionError> {
     circuit.validate()?;
     if circuit.num_qubits >= usize::BITS { return Err(ExecutionError::TooManyQubits(circuit.num_qubits)); }
+    if let Some((index, _)) = circuit.operations.iter().enumerate().find(|(_, op)| {
+        matches!(op, Operation::Measure { .. } | Operation::Reset { .. })
+    }) {
+        return Err(ExecutionError::UnsupportedOperation(index));
+    }
     let size = 1usize.checked_shl(circuit.num_qubits).ok_or(ExecutionError::TooManyQubits(circuit.num_qubits))?;
     let mut state = Vec::new();
     state.try_reserve_exact(size).map_err(|e| ExecutionError::AllocationFailed(e.to_string()))?;
@@ -307,6 +312,81 @@ mod tests {
         let mut b=GateOperation::new(Gate::H,vec![0]); b.op_id=Some("dup".into());
         c.operations=vec![Operation::Gate(a),Operation::Gate(b)]; assert!(matches!(c.validate(),Err(ValidationError::DuplicateOperationId(_))));
     }
+    #[test] fn negative_control_matches_zero() {
+        let mut c = Circuit::new(2);
+        let mut x = GateOperation::new(Gate::X, vec![1]);
+        x.controls.push(Control { qubit: 0, value: false });
+        c.operations.push(Operation::Gate(x));
+        let state = run_statevector(&c).unwrap();
+        close(state[2], Complex64::new(1.0, 0.0));
+        close(state[0], Complex64::new(0.0, 0.0));
+    }
+
+    #[test] fn all_supported_gates_preserve_state_norm() {
+        let gates = [
+            (Gate::I, vec![]), (Gate::X, vec![]), (Gate::Y, vec![]),
+            (Gate::Z, vec![]), (Gate::H, vec![]), (Gate::S, vec![]),
+            (Gate::Sdg, vec![]), (Gate::T, vec![]), (Gate::Tdg, vec![]),
+            (Gate::Rx, vec![Parameter::angle_radians(0.731)]),
+            (Gate::Ry, vec![Parameter::angle_radians(-1.217)]),
+            (Gate::Rz, vec![Parameter::angle_radians(2.413)]),
+        ];
+        for (gate, params) in gates {
+            let mut c = Circuit::new(1);
+            c.operations.push(Operation::Gate(GateOperation {
+                gate, targets: vec![0], params, controls: vec![], op_id: None,
+            }));
+            let state = run_statevector(&c).unwrap();
+            let norm: f64 = state.iter().map(|a| a.norm_sqr()).sum();
+            assert!((norm - 1.0).abs() < 1.0e-12, "{gate:?} changed norm to {norm}");
+        }
+    }
+
+    #[test] fn cz_and_swap_preserve_norm_and_apply_expected_action() {
+        let mut cz = Circuit::new(2);
+        cz.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        cz.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
+        cz.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        cz.operations.push(Operation::Gate(GateOperation::new(Gate::CZ, vec![0, 1])));
+        let state = run_statevector(&cz).unwrap();
+        close(state[2], Complex64::new(-1.0 / 2.0_f64.sqrt(), 0.0));
+        close(state[3], Complex64::new(1.0 / 2.0_f64.sqrt(), 0.0));
+
+        let mut swap = Circuit::new(2);
+        swap.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        swap.operations.push(Operation::Gate(GateOperation::new(Gate::SWAP, vec![0, 1])));
+        let state = run_statevector(&swap).unwrap();
+        close(state[2], Complex64::new(1.0, 0.0));
+    }
+
+    #[test] fn json_round_trip_preserves_binary64_parameter_bits() {
+        let values = [0.0, -0.0, std::f64::consts::PI, f64::MIN_POSITIVE, 1.2345678901234567];
+        for value in values {
+            let mut c = Circuit::new(1);
+            let mut rx = GateOperation::new(Gate::Rx, vec![0]);
+            rx.params.push(Parameter::angle_radians(value));
+            c.operations.push(Operation::Gate(rx));
+            let decoded = Circuit::from_json(&c.to_json().unwrap()).unwrap();
+            let Operation::Gate(g) = &decoded.operations[0] else { panic!("gate expected") };
+            assert_eq!(g.params[0].value.to_bits(), value.to_bits());
+        }
+    }
+
+    #[test] fn rejects_unknown_fields_and_required_features() {
+        assert!(Circuit::from_json(r#"{"ir_version":"1.0","num_qubits":1,"operations":[],"unknown":true}"#).is_err());
+        let mut c = Circuit::new(1);
+        c.required_features.push("dynamic.classical_if".into());
+        assert!(matches!(c.validate(), Err(ValidationError::UnsupportedFeature(_))));
+    }
+
+    #[test] fn runner_preflights_non_unitary_operations() {
+        let mut c = Circuit::new(1);
+        c.num_clbits = 1;
+        c.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        c.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        assert!(matches!(run_statevector(&c), Err(ExecutionError::UnsupportedOperation(1))));
+    }
+
     #[test] fn barrier_is_noop_and_measurement_is_not_executed() {
         let mut c=Circuit::new(1); c.operations.push(Operation::Barrier{qubits:vec![],op_id:None});
         c.operations.push(Operation::Gate(GateOperation::new(Gate::X,vec![0])));
