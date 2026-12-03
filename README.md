@@ -2,7 +2,7 @@
 
 Rust implementation of the Quantulatex Circuit Intermediate Representation.
 
-QCI is Quantulatex's own language-neutral circuit IR. It is distinct from the LLVM-based QIR specification maintained by the QIR Alliance; this crate does not claim QIR Alliance conformance.
+QCI is Quantulatex's canonical language-neutral representation for quantum circuits. It defines circuit structure and execution semantics independently of frontend languages and simulation backends.
 
 ## Initial implementation scope
 
