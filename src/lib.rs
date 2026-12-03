@@ -91,7 +91,7 @@ pub struct GateOperation {
     pub gate: Gate,
     pub targets: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub params: Vec<f64>,
+    pub params: Vec<Parameter>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controls: Vec<Control>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,7 +110,7 @@ impl GateOperation {
         if self.params.len() != self.gate.parameter_count() {
             return Err(ValidationError::InvalidParameterCount { operation, gate: self.gate, expected: self.gate.parameter_count(), actual: self.params.len() });
         }
-        if self.params.iter().any(|p| !p.is_finite()) {
+        if self.params.iter().any(|p| !p.value.is_finite() || p.parameter_type != ParameterType::AngleF64Rad) {
             return Err(ValidationError::NonFiniteParameter { operation, gate: self.gate });
         }
         let mut seen = HashSet::new();
@@ -138,6 +138,26 @@ impl Gate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Control { pub qubit: u32, pub value: bool }
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parameter {
+    #[serde(rename = "type")]
+    pub parameter_type: ParameterType,
+    pub value: f64,
+}
+
+impl Parameter {
+    pub fn angle_radians(value: f64) -> Self {
+        Self { parameter_type: ParameterType::AngleF64Rad, value }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ParameterType {
+    #[serde(rename = "angle.f64.rad")]
+    AngleF64Rad,
+}
 
 #[derive(Debug, Error, Clone, PartialEq)]
 pub enum ValidationError {
@@ -211,7 +231,7 @@ fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
             }
         }
         gate => {
-            let m = matrix(gate, op.params.first().copied().unwrap_or(0.0));
+            let m = matrix(gate, op.params.first().map(|p| p.value).unwrap_or(0.0));
             let mask = 1usize << a;
             for base in 0..state.len() {
                 if base & mask == 0 && controls_match(base, &op.controls) {
@@ -266,7 +286,7 @@ mod tests {
         assert!(matches!(c.validate(),Err(ValidationError::InvalidGateArity{..})));
         let mut c=Circuit::new(2); c.operations.push(Operation::Gate(GateOperation::new(Gate::Swap,vec![0,0])));
         assert!(matches!(c.validate(),Err(ValidationError::DuplicateOperand{..})));
-        let mut c=Circuit::new(1); let mut rx=GateOperation::new(Gate::Rx,vec![0]); rx.params.push(f64::NAN);
+        let mut c=Circuit::new(1); let mut rx=GateOperation::new(Gate::Rx,vec![0]); rx.params.push(Parameter::angle_radians(f64::NAN));
         c.operations.push(Operation::Gate(rx)); assert!(matches!(c.validate(),Err(ValidationError::NonFiniteParameter{..})));
         let mut c=Circuit::new(1); c.operations.push(Operation::Gate(GateOperation::new(Gate::X,vec![1])));
         assert!(matches!(c.validate(),Err(ValidationError::QubitOutOfRange{..})));
