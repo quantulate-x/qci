@@ -14,7 +14,7 @@ QCI is Quantulatex's own language-neutral circuit IR. It is distinct from the LL
 - Exact state-vector reference runner for unitary gates and barriers.
 - Seeded single-trajectory execution with Z-basis measurement, classical-bit overwrite, and reset.
 
-The trajectory runner uses a versioned SplitMix64 seed stream for deterministic replay within this reference implementation. Dynamic if operations, symbolic parameters, and binary transport are not implemented.
+The trajectory runner uses a SplitMix64 stream seeded by a caller-supplied `u64`. Replays are deterministic for the same implementation version and seed; cross-version and cross-backend bit-for-bit compatibility is not promised. Dynamic if operations, symbolic parameters, and binary transport are not implemented.
 
 ## Conventions
 
