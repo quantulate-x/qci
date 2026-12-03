@@ -13,6 +13,8 @@ QCI is Quantulatex's canonical language-neutral representation for quantum circu
 - Pretty-JSON serialization and validated round-trip parsing.
 - Exact state-vector reference runner for unitary gates and barriers.
 - Seeded single-trajectory execution with Z-basis measurement, classical-bit overwrite, and reset.
+- Backend capability declarations and preflight validation for gate sets, arity, controls, measurement, reset, and required features.
+- Conservative Clifford classification for fixed gates, parameterized quarter-turn rotations, and controlled Pauli operations.
 
 The trajectory runner uses a SplitMix64 stream seeded by a caller-supplied `u64`. Replays are deterministic for the same implementation version and seed; cross-version and cross-backend bit-for-bit compatibility is not promised. Dynamic if operations, symbolic parameters, and binary transport are not implemented.
 
