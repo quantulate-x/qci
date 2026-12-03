@@ -499,6 +499,19 @@ mod tests {
         assert_eq!(occupied, vec![if first.measurements[0].value { 1 } else { 0 }]);
     }
 
+    #[test] fn hadamard_measurement_matches_half_probability() {
+        let mut ones = 0usize;
+        const SHOTS: usize = 4096;
+        for seed in 0..SHOTS {
+            let mut c = Circuit::new(1);
+            c.num_clbits = 1;
+            c.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+            c.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+            if run_trajectory(&c, seed as u64).unwrap().classical_bits[0] { ones += 1; }
+        }
+        assert!((1900..=2196).contains(&ones), "observed {ones} ones in {SHOTS} shots");
+    }
+
     #[test] fn repeated_measurement_overwrites_classical_target() {
         let mut c = Circuit::new(1);
         c.num_clbits = 1;
