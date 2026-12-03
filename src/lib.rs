@@ -165,15 +165,19 @@ fn check_qubit(q: u32, count: u32, operation: usize) -> Result<(), ValidationErr
 #[derive(Debug, Error)]
 pub enum ExecutionError {
     #[error("cannot allocate state vector for {0} qubits")] TooManyQubits(u32),
+    #[error("state-vector allocation failed: {0}")] AllocationFailed(String),
+    #[error("invalid circuit: {0}")] InvalidCircuit(#[from] ValidationError),
     #[error("operation {0}: measurement/reset is not supported by the IR-0 reference runner")] UnsupportedOperation(usize),
 }
 
 /// Exact small state-vector reference runner. Qubit 0 is the least-significant bit.
 pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionError> {
-    circuit.validate().expect("runner requires a valid circuit");
+    circuit.validate()?;
     if circuit.num_qubits >= usize::BITS { return Err(ExecutionError::TooManyQubits(circuit.num_qubits)); }
     let size = 1usize.checked_shl(circuit.num_qubits).ok_or(ExecutionError::TooManyQubits(circuit.num_qubits))?;
-    let mut state = vec![Complex64::new(0.0, 0.0); size];
+    let mut state = Vec::new();
+    state.try_reserve_exact(size).map_err(|e| ExecutionError::AllocationFailed(e.to_string()))?;
+    state.resize(size, Complex64::new(0.0, 0.0));
     state[0] = Complex64::new(1.0, 0.0);
     for (index, op) in circuit.operations.iter().enumerate() {
         match op {
