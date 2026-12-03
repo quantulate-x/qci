@@ -11,3 +11,18 @@ fn canonical_fixture_decodes_and_runs() {
     assert!(state[1].norm() < 1.0e-12);
     assert!(state[2].norm() < 1.0e-12);
 }
+
+#[test]
+fn invalid_conformance_fixtures_are_rejected() {
+    let invalid = [
+        include_str!("fixtures/invalid/out-of-range-target.qci.json"),
+        include_str!("fixtures/invalid/duplicate-target.qci.json"),
+        include_str!("fixtures/invalid/wrong-arity.qci.json"),
+        include_str!("fixtures/invalid/duplicate-op-id.qci.json"),
+        include_str!("fixtures/invalid/unknown-required-feature.qci.json"),
+        include_str!("fixtures/invalid/wrong-parameter-count.qci.json"),
+    ];
+    for fixture in invalid {
+        assert!(Circuit::from_json(fixture).is_err(), "accepted invalid fixture: {fixture}");
+    }
+}
