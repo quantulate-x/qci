@@ -344,7 +344,6 @@ mod tests {
 
     #[test] fn cz_and_swap_preserve_norm_and_apply_expected_action() {
         let mut cz = Circuit::new(2);
-        cz.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
         cz.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
         cz.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
         cz.operations.push(Operation::Gate(GateOperation::new(Gate::Cz, vec![0, 1])));
