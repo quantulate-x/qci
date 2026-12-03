@@ -347,14 +347,14 @@ mod tests {
         cz.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
         cz.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
         cz.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
-        cz.operations.push(Operation::Gate(GateOperation::new(Gate::CZ, vec![0, 1])));
+        cz.operations.push(Operation::Gate(GateOperation::new(Gate::Cz, vec![0, 1])));
         let state = run_statevector(&cz).unwrap();
-        close(state[2], Complex64::new(-1.0 / 2.0_f64.sqrt(), 0.0));
-        close(state[3], Complex64::new(1.0 / 2.0_f64.sqrt(), 0.0));
+        close(state[2], Complex64::new(1.0 / 2.0_f64.sqrt(), 0.0));
+        close(state[3], Complex64::new(-1.0 / 2.0_f64.sqrt(), 0.0));
 
         let mut swap = Circuit::new(2);
         swap.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
-        swap.operations.push(Operation::Gate(GateOperation::new(Gate::SWAP, vec![0, 1])));
+        swap.operations.push(Operation::Gate(GateOperation::new(Gate::Swap, vec![0, 1])));
         let state = run_statevector(&swap).unwrap();
         close(state[2], Complex64::new(1.0, 0.0));
     }
