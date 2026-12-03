@@ -146,7 +146,7 @@ impl Gate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Control { pub qubit: u32, pub value: bool }
+pub struct Control { pub qubit: u32, #[serde(rename = "required_value")] pub value: bool }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -369,6 +369,17 @@ mod tests {
             let Operation::Gate(g) = &decoded.operations[0] else { panic!("gate expected") };
             assert_eq!(g.params[0].value.to_bits(), value.to_bits());
         }
+    }
+
+    #[test] fn control_json_uses_specification_field_name() {
+        let mut c = Circuit::new(2);
+        let mut x = GateOperation::new(Gate::X, vec![1]);
+        x.controls.push(Control { qubit: 0, value: false });
+        c.operations.push(Operation::Gate(x));
+        let json = c.to_json().unwrap();
+        assert!(json.contains("\"required_value\": false"));
+        assert!(!json.contains("\"value\": false"));
+        assert_eq!(Circuit::from_json(&json).unwrap(), c);
     }
 
     #[test] fn rejects_unknown_fields_and_required_features() {
