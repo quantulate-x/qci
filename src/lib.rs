@@ -29,7 +29,7 @@ impl Circuit {
         if self.ir_version != IR_VERSION {
             return Err(ValidationError::InvalidVersion(self.ir_version.clone()));
         }
-        for feature in &self.required_features {
+        if let Some(feature) = self.required_features.first() {
             return Err(ValidationError::UnsupportedFeature(feature.clone()));
         }
         let mut ids = HashSet::new();
@@ -227,8 +227,8 @@ fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
     match op.gate {
         Gate::Cz => {
             let b = op.targets[1] as usize;
-            for i in 0..state.len() {
-                if ((i >> a) & 1) == 1 && ((i >> b) & 1) == 1 && controls_match(i, &op.controls) { state[i] = -state[i]; }
+            for (i, amplitude) in state.iter_mut().enumerate() {
+                if ((i >> a) & 1) == 1 && ((i >> b) & 1) == 1 && controls_match(i, &op.controls) { *amplitude = -*amplitude; }
             }
         }
         Gate::Swap => {
