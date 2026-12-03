@@ -26,11 +26,17 @@ impl Circuit {
     }
 
     pub fn validate(&self) -> Result<(), ValidationError> {
+        self.validate_with_features(&["dynamic.measurement", "dynamic.reset"])
+    }
+
+    fn validate_with_features(&self, supported_features: &[&str]) -> Result<(), ValidationError> {
         if self.ir_version != IR_VERSION {
             return Err(ValidationError::InvalidVersion(self.ir_version.clone()));
         }
-        if let Some(feature) = self.required_features.first() {
-            return Err(ValidationError::UnsupportedFeature(feature.clone()));
+        for feature in &self.required_features {
+            if !supported_features.contains(&feature.as_str()) {
+                return Err(ValidationError::UnsupportedFeature(feature.clone()));
+            }
         }
         let mut ids = HashSet::new();
         for (index, op) in self.operations.iter().enumerate() {
@@ -197,11 +203,115 @@ pub enum ExecutionError {
     #[error("state-vector allocation failed: {0}")] AllocationFailed(String),
     #[error("invalid circuit: {0}")] InvalidCircuit(#[from] ValidationError),
     #[error("operation {0}: measurement/reset is not supported by the IR-0 reference runner")] UnsupportedOperation(usize),
+    #[error("invalid quantum state encountered during trajectory execution")]
+    InvalidState,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeasurementResult {
+    pub operation_index: usize,
+    pub qubit: u32,
+    pub target: u32,
+    pub value: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrajectoryResult {
+    pub state: Vec<Complex64>,
+    pub classical_bits: Vec<bool>,
+    pub measurements: Vec<MeasurementResult>,
+}
+
+struct SplitMix64 { state: u64 }
+
+impl SplitMix64 {
+    fn new(seed: u64) -> Self { Self { state: seed } }
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^ (z >> 31)
+    }
+    fn next_f64(&mut self) -> f64 {
+        ((self.next_u64() >> 11) as f64) * (1.0 / 9007199254740992.0)
+    }
+}
+
+/// Executes a single deterministic trajectory. The seed initializes the
+/// reference runner's SplitMix64 stream; the circuit itself stores no RNG state.
+pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, ExecutionError> {
+    circuit.validate_with_features(&["dynamic.measurement", "dynamic.reset"])
+        .map_err(ExecutionError::InvalidCircuit)?;
+    if circuit.num_qubits >= usize::BITS {
+        return Err(ExecutionError::TooManyQubits(circuit.num_qubits));
+    }
+    let dimension = 1usize.checked_shl(circuit.num_qubits)
+        .ok_or(ExecutionError::TooManyQubits(circuit.num_qubits))?;
+    let mut state = Vec::new();
+    state.try_reserve_exact(dimension)
+        .map_err(|e| ExecutionError::AllocationFailed(e.to_string()))?;
+    state.resize(dimension, Complex64::new(0.0, 0.0));
+    state[0] = Complex64::new(1.0, 0.0);
+
+    let mut classical_bits = Vec::new();
+    classical_bits.try_reserve_exact(circuit.num_clbits as usize)
+        .map_err(|e| ExecutionError::AllocationFailed(e.to_string()))?;
+    classical_bits.resize(circuit.num_clbits as usize, false);
+
+    let mut rng = SplitMix64::new(seed);
+    let mut measurements = Vec::new();
+    for (operation_index, operation) in circuit.operations.iter().enumerate() {
+        match operation {
+            Operation::Gate(gate) => apply_gate(&mut state, gate),
+            Operation::Barrier { .. } => {}
+            Operation::Measure { qubit, target, .. } => {
+                let value = sample_and_collapse(&mut state, *qubit, &mut rng)?;
+                classical_bits[*target as usize] = value;
+                measurements.push(MeasurementResult {
+                    operation_index, qubit: *qubit, target: *target, value,
+                });
+            }
+            Operation::Reset { qubit, .. } => {
+                if sample_and_collapse(&mut state, *qubit, &mut rng)? {
+                    apply_gate(&mut state, &GateOperation::new(Gate::X, vec![*qubit]));
+                }
+            }
+        }
+    }
+    Ok(TrajectoryResult { state, classical_bits, measurements })
+}
+
+fn sample_and_collapse(
+    state: &mut [Complex64],
+    qubit: u32,
+    rng: &mut SplitMix64,
+) -> Result<bool, ExecutionError> {
+    let mask = 1usize << qubit;
+    let total: f64 = state.iter().map(|a| a.norm_sqr()).sum();
+    if !total.is_finite() || total <= 0.0 { return Err(ExecutionError::InvalidState); }
+    let one: f64 = state.iter().enumerate()
+        .filter(|(index, _)| index & mask != 0)
+        .map(|(_, amplitude)| amplitude.norm_sqr())
+        .sum();
+    let probability_one = (one / total).clamp(0.0, 1.0);
+    let outcome = rng.next_f64() < probability_one;
+    let branch_probability = if outcome { probability_one } else { 1.0 - probability_one };
+    if branch_probability <= 0.0 { return Err(ExecutionError::InvalidState); }
+    let normalization = (total * branch_probability).sqrt();
+    for (index, amplitude) in state.iter_mut().enumerate() {
+        if ((index & mask) != 0) == outcome {
+            *amplitude /= normalization;
+        } else {
+            *amplitude = Complex64::new(0.0, 0.0);
+        }
+    }
+    Ok(outcome)
 }
 
 /// Exact small state-vector reference runner. Qubit 0 is the least-significant bit.
 pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionError> {
-    circuit.validate()?;
+    circuit.validate_with_features(&[]).map_err(ExecutionError::InvalidCircuit)?;
     if circuit.num_qubits >= usize::BITS { return Err(ExecutionError::TooManyQubits(circuit.num_qubits)); }
     if let Some((index, _)) = circuit.operations.iter().enumerate().find(|(_, op)| {
         matches!(op, Operation::Measure { .. } | Operation::Reset { .. })
@@ -369,6 +479,60 @@ mod tests {
             let Operation::Gate(g) = &decoded.operations[0] else { panic!("gate expected") };
             assert_eq!(g.params[0].value.to_bits(), value.to_bits());
         }
+    }
+
+    #[test] fn seeded_measurement_collapses_and_replays() {
+        let mut c = Circuit::new(1);
+        c.num_clbits = 1;
+        c.required_features.push("dynamic.measurement".into());
+        c.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        c.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        let first = run_trajectory(&c, 0x1234).unwrap();
+        let second = run_trajectory(&c, 0x1234).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.measurements.len(), 1);
+        assert_eq!(first.classical_bits[0], first.measurements[0].value);
+        let occupied: Vec<_> = first.state.iter().enumerate()
+            .filter(|(_, amplitude)| amplitude.norm() > 1.0e-12)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(occupied, vec![if first.measurements[0].value { 1 } else { 0 }]);
+    }
+
+    #[test] fn repeated_measurement_overwrites_classical_target() {
+        let mut c = Circuit::new(1);
+        c.num_clbits = 1;
+        c.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        c.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        c.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        c.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        let result = run_trajectory(&c, 7).unwrap();
+        assert_eq!(result.measurements.len(), 2);
+        assert_ne!(result.measurements[0].value, result.measurements[1].value);
+        assert_eq!(result.classical_bits[0], result.measurements[1].value);
+    }
+
+    #[test] fn reset_prepares_target_zero_without_classical_write() {
+        let mut c = Circuit::new(2);
+        c.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        let mut cx = GateOperation::new(Gate::X, vec![1]);
+        cx.controls.push(Control { qubit: 0, value: true });
+        c.operations.push(Operation::Gate(cx));
+        c.operations.push(Operation::Reset { qubit: 0, op_id: None });
+        let result = run_trajectory(&c, 99).unwrap();
+        assert!(result.measurements.is_empty());
+        assert!(result.classical_bits.is_empty());
+        for (index, amplitude) in result.state.iter().enumerate() {
+            if index & 1 != 0 { assert!(amplitude.norm() < 1.0e-12); }
+        }
+        let norm: f64 = result.state.iter().map(|a| a.norm_sqr()).sum();
+        assert!((norm - 1.0).abs() < 1.0e-12);
+    }
+
+    #[test] fn trajectory_rejects_unknown_required_features() {
+        let mut c = Circuit::new(1);
+        c.required_features.push("dynamic.classical_if".into());
+        assert!(matches!(run_trajectory(&c, 1), Err(ExecutionError::InvalidCircuit(ValidationError::UnsupportedFeature(_)))));
     }
 
     #[test] fn control_json_uses_specification_field_name() {
