@@ -1,20 +1,22 @@
 use num_complex::Complex64;
+#[cfg(feature = "json")]
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
 
 pub const IR_VERSION: &str = "1.0";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct Circuit {
     pub ir_version: String,
     pub num_qubits: u32,
-    #[serde(default)]
+    #[cfg_attr(feature = "json", serde(default))]
     pub num_clbits: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "Vec::is_empty"))]
     pub required_features: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "Vec::is_empty"))]
     pub optional_features: Vec<String>,
     pub operations: Vec<Operation>,
 }
@@ -101,8 +103,10 @@ impl Circuit {
         Ok(())
     }
 
+    #[cfg(feature = "json")]
     pub fn to_json(&self) -> Result<String, serde_json::Error> { serde_json::to_string_pretty(self) }
 
+    #[cfg(feature = "json")]
     pub fn from_json(input: &str) -> Result<Self, DecodeError> {
         let circuit: Self = serde_json::from_str(input)?;
         circuit.validate()?;
@@ -110,13 +114,14 @@ impl Circuit {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "json", serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields))]
 pub enum Operation {
     Gate(GateOperation),
-    Measure { qubit: u32, target: u32, #[serde(default, skip_serializing_if = "Option::is_none")] op_id: Option<String> },
-    Reset { qubit: u32, #[serde(default, skip_serializing_if = "Option::is_none")] op_id: Option<String> },
-    Barrier { #[serde(default)] qubits: Vec<u32>, #[serde(default, skip_serializing_if = "Option::is_none")] op_id: Option<String> },
+    Measure { qubit: u32, target: u32, #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "Option::is_none"))] op_id: Option<String> },
+    Reset { qubit: u32, #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "Option::is_none"))] op_id: Option<String> },
+    Barrier { #[cfg_attr(feature = "json", serde(default))] qubits: Vec<u32>, #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "Option::is_none"))] op_id: Option<String> },
 }
 
 impl Operation {
@@ -128,16 +133,17 @@ impl Operation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct GateOperation {
     pub gate: Gate,
     pub targets: Vec<u32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "Vec::is_empty"))]
     pub params: Vec<Parameter>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "Vec::is_empty"))]
     pub controls: Vec<Control>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "Option::is_none"))]
     pub op_id: Option<String>,
 }
 
@@ -189,17 +195,18 @@ impl GateOperation {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub enum Gate {
     I, X, Y, Z, H, S,
-    #[serde(rename = "Sdg")] Sdg,
+    #[cfg_attr(feature = "json", serde(rename = "Sdg"))] Sdg,
     T,
-    #[serde(rename = "Tdg")] Tdg,
-    #[serde(rename = "RX")] Rx,
-    #[serde(rename = "RY")] Ry,
-    #[serde(rename = "RZ")] Rz,
-    #[serde(rename = "CZ")] Cz,
-    #[serde(rename = "SWAP")] Swap,
+    #[cfg_attr(feature = "json", serde(rename = "Tdg"))] Tdg,
+    #[cfg_attr(feature = "json", serde(rename = "RX"))] Rx,
+    #[cfg_attr(feature = "json", serde(rename = "RY"))] Ry,
+    #[cfg_attr(feature = "json", serde(rename = "RZ"))] Rz,
+    #[cfg_attr(feature = "json", serde(rename = "CZ"))] Cz,
+    #[cfg_attr(feature = "json", serde(rename = "SWAP"))] Swap,
 }
 
 impl Gate {
@@ -254,14 +261,16 @@ impl BackendCapabilities {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Control { pub qubit: u32, #[serde(rename = "required_value")] pub value: bool }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+pub struct Control { pub qubit: u32, #[cfg_attr(feature = "json", serde(rename = "required_value"))] pub value: bool }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct Parameter {
-    #[serde(rename = "type")]
+    #[cfg_attr(feature = "json", serde(rename = "type"))]
     pub parameter_type: ParameterType,
     pub value: f64,
 }
@@ -272,9 +281,10 @@ impl Parameter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub enum ParameterType {
-    #[serde(rename = "angle.f64.rad")]
+    #[cfg_attr(feature = "json", serde(rename = "angle.f64.rad"))]
     AngleF64Rad,
 }
 
@@ -303,6 +313,7 @@ pub enum ValidationError {
     BackendResetUnsupported(usize),
 }
 
+#[cfg(feature = "json")]
 #[derive(Debug, Error)]
 pub enum DecodeError {
     #[error("invalid QCI JSON: {0}")] Json(#[from] serde_json::Error),
@@ -516,6 +527,7 @@ mod tests {
         let mut x=GateOperation::new(Gate::X,vec![1]); x.controls.push(Control{qubit:0,value:true});
         c.operations.push(Operation::Gate(x)); let s=run_statevector(&c).unwrap(); close(s[3],Complex64::new(1.0,0.0));
     }
+    #[cfg(feature = "json")]
     #[test] fn json_round_trip_preserves_operation_and_target_order() {
         let mut c=Circuit::new(3); c.operations.push(Operation::Gate(GateOperation::new(Gate::Swap,vec![2,0])));
         let json=c.to_json().unwrap(); let decoded=Circuit::from_json(&json).unwrap(); assert_eq!(decoded,c);
@@ -584,6 +596,7 @@ mod tests {
         close(state[2], Complex64::new(1.0, 0.0));
     }
 
+    #[cfg(feature = "json")]
     #[test] fn json_round_trip_preserves_binary64_parameter_bits() {
         let values = [0.0, -0.0, std::f64::consts::PI, f64::MIN_POSITIVE, 1.2345678901234567];
         for value in values {
@@ -722,6 +735,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "json")]
     #[test] fn control_json_uses_specification_field_name() {
         let mut c = Circuit::new(2);
         let mut x = GateOperation::new(Gate::X, vec![1]);
@@ -734,6 +748,7 @@ mod tests {
     }
 
     #[test] fn rejects_unknown_fields_and_required_features() {
+        #[cfg(feature = "json")]
         assert!(Circuit::from_json(r#"{"ir_version":"1.0","num_qubits":1,"operations":[],"unknown":true}"#).is_err());
         let mut c = Circuit::new(1);
         c.required_features.push("dynamic.classical_if".into());
