@@ -2,7 +2,7 @@
 name = "quantulatex-qci"
 version = "0.1.0"
 edition = "2021"
-description = "Quantulatex Circuit Intermediate Representation"
+description = "Quantulate-X Circuit Intermediate Representation"
 
 [features]
 default = []
