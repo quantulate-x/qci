@@ -20,7 +20,7 @@ The trajectory runner uses a SplitMix64 stream seeded by a caller-supplied `u64`
 
 ## Serialization status
 
-The current crate uses Serde with JSON for readable fixtures, debugging, and validated round-trip tests. The platform architecture selects rkyv for Rust-to-Rust data exchange and Cap'n Proto for cross-language interchange; those formats are architectural targets and are not implemented by this crate yet. JSON is not intended to remain the high-throughput internal transport.
+The current crate uses Serde with JSON for readable fixtures, debugging, and validated round-trip tests. Components within one process pass `Circuit` and `Operation` values/references directly; the simulation path does not JSON-encode or decode circuits. Serde derives do not serialize anything unless a serializer is explicitly invoked. The platform architecture selects rkyv for Rust process-boundary exchange and Cap'n Proto for cross-language interchange; those formats are architectural targets and are not implemented by this crate yet. JSON is not intended to remain the high-throughput internal transport.
 
 ## Conventions
 
