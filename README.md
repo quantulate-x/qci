@@ -1,8 +1,8 @@
-# Quantulatex QCI
+# Quantulate-X QCI
 
-Rust implementation of the Quantulatex Circuit Intermediate Representation.
+Rust implementation of the Quantulate-X Circuit Intermediate Representation.
 
-QCI is Quantulatex's canonical language-neutral representation for quantum circuits. It defines circuit structure and execution semantics independently of frontend languages and simulation backends.
+QCI is Quantulate-X's canonical language-neutral representation for quantum circuits. It defines circuit structure and execution semantics independently of frontend languages and simulation backends.
 
 ## Initial implementation scope
 
@@ -34,4 +34,4 @@ The optional `json` feature provides Serde/JSON support for readable fixtures, d
 
 Run `cargo test`, `cargo test --all-features`, `cargo fmt --check`, and `cargo clippy --all-targets --all-features -- -D warnings`. Enable JSON explicitly with `--features json` when using `to_json` or `from_json`; enable `archive` when using `to_archive`, `archive_view`, or `from_archive`.
 
-See the QCI specification in the Quantulatex docs repository for the normative contract.
+See the QCI specification in the Quantulate-X docs repository for the normative contract.
