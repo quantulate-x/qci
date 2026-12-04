@@ -1,1 +1,0 @@
-{"ir_version":"1.0","num_qubits":1,"operations":[{"kind":"gate","gate":"X","targets":[0],"op_id":"dup"},{"kind":"gate","gate":"H","targets":[0],"op_id":"dup"}]}
