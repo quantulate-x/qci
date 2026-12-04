@@ -330,8 +330,8 @@ pub enum DecodeError {
 
 /// QCI rkyv archive profile version 1.
 ///
-/// This profile is intended only for compatible Rust process boundaries.
-/// It is not used for communication between components in the same process.
+/// The 16-byte header is followed by an aligned rkyv payload. This profile is
+/// intended only for compatible Rust process boundaries, never in-process calls.
 #[cfg(feature = "archive")]
 pub const ARCHIVE_PROFILE_VERSION: u32 = 1;
 
@@ -339,14 +339,8 @@ pub const ARCHIVE_PROFILE_VERSION: u32 = 1;
 const ARCHIVE_MAGIC: [u8; 8] = *b"QCIARCH1";
 #[cfg(feature = "archive")]
 const ARCHIVE_PROFILE_TAG: [u8; 4] = *b"0001";
-
 #[cfg(feature = "archive")]
-#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-pub struct ArchiveEnvelopeV1 {
-    magic: [u8; 8],
-    profile: [u8; 4],
-    circuit: Circuit,
-}
+const ARCHIVE_HEADER_LEN: usize = 16;
 
 /// Errors raised while producing or reading a QCI archive.
 #[cfg(feature = "archive")]
@@ -371,14 +365,14 @@ pub enum ArchiveError {
 /// when semantic QCI validation and an owned Circuit are required.
 #[cfg(feature = "archive")]
 pub struct CircuitArchiveView<'a> {
-    archive: &'a rkyv::Archived<ArchiveEnvelopeV1>,
+    archive: &'a rkyv::Archived<Circuit>,
 }
 
 #[cfg(feature = "archive")]
 impl<'a> CircuitArchiveView<'a> {
     /// Returns the archived circuit without allocating or materializing it.
     pub fn circuit(&self) -> &rkyv::Archived<Circuit> {
-        &self.archive.circuit
+        self.archive
     }
 
     /// Returns the archive profile version.
@@ -390,29 +384,46 @@ impl<'a> CircuitArchiveView<'a> {
 #[cfg(feature = "archive")]
 impl Circuit {
     /// Encodes a semantically valid circuit using the pinned QCI archive profile.
+    ///
+    /// The returned aligned buffer owns all bytes. The circuit is serialized
+    /// directly without cloning the full QCI object graph.
     pub fn to_archive(&self) -> Result<rkyv::util::AlignedVec<16>, ArchiveError> {
         self.validate()?;
-        let envelope = ArchiveEnvelopeV1 {
-            magic: ARCHIVE_MAGIC,
-            profile: ARCHIVE_PROFILE_TAG,
-            circuit: self.clone(),
-        };
-        rkyv::to_bytes::<rkyv::rancor::Error>(&envelope)
-            .map_err(|error| ArchiveError::Encode(format!("{error:?}")))
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self)
+            .map_err(|error| ArchiveError::Encode(format!("{error:?}")))?;
+
+        let mut bytes = rkyv::util::AlignedVec::<16>::with_capacity(
+            ARCHIVE_HEADER_LEN + payload.len(),
+        );
+        bytes.extend_from_slice(&ARCHIVE_MAGIC);
+        bytes.extend_from_slice(&ARCHIVE_PROFILE_TAG);
+        bytes.extend_from_slice(&[0_u8; 4]);
+        bytes.extend_from_slice(payload.as_slice());
+        Ok(bytes)
     }
 
-    /// Validates the archive structure and profile, then returns a borrowed view.
+    /// Validates the archive header and structure, then returns a borrowed view.
     ///
-    /// This is the zero-copy API. It does not allocate an owned Circuit.
+    /// The fixed 16-byte header preserves the payload's 16-byte alignment.
+    /// This is the zero-copy API and does not allocate an owned Circuit.
     pub fn archive_view(bytes: &[u8]) -> Result<CircuitArchiveView<'_>, ArchiveError> {
-        let archive = rkyv::access::<rkyv::Archived<ArchiveEnvelopeV1>, rkyv::rancor::Error>(bytes)
-            .map_err(|error| ArchiveError::InvalidArchive(format!("{error:?}")))?;
-        if archive.magic != ARCHIVE_MAGIC {
+        if bytes.len() < ARCHIVE_HEADER_LEN {
+            return Err(ArchiveError::InvalidArchive("truncated archive header".into()));
+        }
+        if bytes[..8] != ARCHIVE_MAGIC {
             return Err(ArchiveError::InvalidArchive("bad archive magic".into()));
         }
-        if archive.profile != ARCHIVE_PROFILE_TAG {
+        if bytes[8..12] != ARCHIVE_PROFILE_TAG {
             return Err(ArchiveError::UnsupportedProfile);
         }
+        if bytes[12..ARCHIVE_HEADER_LEN] != [0_u8; 4] {
+            return Err(ArchiveError::InvalidArchive("reserved header bytes must be zero".into()));
+        }
+
+        let archive = rkyv::access::<rkyv::Archived<Circuit>, rkyv::rancor::Error>(
+            &bytes[ARCHIVE_HEADER_LEN..],
+        )
+        .map_err(|error| ArchiveError::InvalidArchive(format!("{error:?}")))?;
         Ok(CircuitArchiveView { archive })
     }
 
@@ -420,7 +431,7 @@ impl Circuit {
     /// an owned Circuit. Use `archive_view` for zero-copy inspection.
     pub fn from_archive(bytes: &[u8]) -> Result<Self, ArchiveError> {
         let view = Self::archive_view(bytes)?;
-        let circuit = rkyv::deserialize::<Circuit, rkyv::rancor::Error>(&view.archive.circuit)
+        let circuit = rkyv::deserialize::<Circuit, rkyv::rancor::Error>(view.archive)
             .map_err(|error| ArchiveError::Decode(format!("{error:?}")))?;
         circuit.validate()?;
         Ok(circuit)
@@ -928,12 +939,8 @@ mod tests {
         invalid.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
         assert!(matches!(invalid.to_archive(), Err(ArchiveError::InvalidCircuit(_))));
 
-        let envelope = ArchiveEnvelopeV1 {
-            magic: ARCHIVE_MAGIC,
-            profile: *b"9999",
-            circuit: Circuit::new(1),
-        };
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&envelope).unwrap();
+        let mut bytes = Circuit::new(1).to_archive().unwrap();
+        bytes[8..12].copy_from_slice(b"9999");
         assert!(matches!(
             Circuit::archive_view(&bytes),
             Err(ArchiveError::UnsupportedProfile)
