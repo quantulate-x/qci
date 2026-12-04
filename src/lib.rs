@@ -7,6 +7,7 @@ use thiserror::Error;
 pub const IR_VERSION: &str = "1.0";
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
 #[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct Circuit {
@@ -115,6 +116,7 @@ impl Circuit {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
 #[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "json", serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields))]
 pub enum Operation {
@@ -134,6 +136,7 @@ impl Operation {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
 #[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct GateOperation {
@@ -196,6 +199,7 @@ impl GateOperation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
 #[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub enum Gate {
     I, X, Y, Z, H, S,
@@ -262,11 +266,13 @@ impl BackendCapabilities {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
 #[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct Control { pub qubit: u32, #[cfg_attr(feature = "json", serde(rename = "required_value"))] pub value: bool }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
 #[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
 pub struct Parameter {
@@ -282,6 +288,7 @@ impl Parameter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
 #[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub enum ParameterType {
     #[cfg_attr(feature = "json", serde(rename = "angle.f64.rad"))]
@@ -318,6 +325,107 @@ pub enum ValidationError {
 pub enum DecodeError {
     #[error("invalid QCI JSON: {0}")] Json(#[from] serde_json::Error),
     #[error("invalid QCI circuit: {0}")] Validation(#[from] ValidationError),
+}
+
+
+/// QCI rkyv archive profile version 1.
+///
+/// This profile is intended only for compatible Rust process boundaries.
+/// It is not used for communication between components in the same process.
+#[cfg(feature = "archive")]
+pub const ARCHIVE_PROFILE_VERSION: u32 = 1;
+
+#[cfg(feature = "archive")]
+const ARCHIVE_MAGIC: [u8; 8] = *b"QCIARCH1";
+#[cfg(feature = "archive")]
+const ARCHIVE_PROFILE_TAG: [u8; 4] = *b"0001";
+
+#[cfg(feature = "archive")]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[rkyv(derive(Debug))]
+pub struct ArchiveEnvelopeV1 {
+    magic: [u8; 8],
+    profile: [u8; 4],
+    circuit: Circuit,
+}
+
+/// Errors raised while producing or reading a QCI archive.
+#[cfg(feature = "archive")]
+#[derive(Debug, Error)]
+pub enum ArchiveError {
+    #[error("failed to encode QCI archive: {0}")]
+    Encode(String),
+    #[error("invalid QCI archive: {0}")]
+    InvalidArchive(String),
+    #[error("unsupported QCI archive profile")]
+    UnsupportedProfile,
+    #[error("invalid circuit in QCI archive: {0}")]
+    InvalidCircuit(#[from] ValidationError),
+    #[error("failed to materialize QCI archive: {0}")]
+    Decode(String),
+}
+
+/// A validated, zero-copy view into an archive.
+///
+/// The view borrows the backing byte buffer. It must not outlive that buffer.
+/// Access validates rkyv's structural invariants; call `Circuit::from_archive`
+/// when semantic QCI validation and an owned Circuit are required.
+#[cfg(feature = "archive")]
+pub struct CircuitArchiveView<'a> {
+    archive: &'a rkyv::Archived<ArchiveEnvelopeV1>,
+}
+
+#[cfg(feature = "archive")]
+impl<'a> CircuitArchiveView<'a> {
+    /// Returns the archived circuit without allocating or materializing it.
+    pub fn circuit(&self) -> &rkyv::Archived<Circuit> {
+        &self.archive.circuit
+    }
+
+    /// Returns the archive profile version.
+    pub fn profile_version(&self) -> u32 {
+        ARCHIVE_PROFILE_VERSION
+    }
+}
+
+#[cfg(feature = "archive")]
+impl Circuit {
+    /// Encodes a semantically valid circuit using the pinned QCI archive profile.
+    pub fn to_archive(&self) -> Result<rkyv::AlignedVec, ArchiveError> {
+        self.validate()?;
+        let envelope = ArchiveEnvelopeV1 {
+            magic: ARCHIVE_MAGIC,
+            profile: ARCHIVE_PROFILE_TAG,
+            circuit: self.clone(),
+        };
+        rkyv::to_bytes::<rkyv::rancor::Error>(&envelope)
+            .map_err(|error| ArchiveError::Encode(format!("{error:?}")))
+    }
+
+    /// Validates the archive structure and profile, then returns a borrowed view.
+    ///
+    /// This is the zero-copy API. It does not allocate an owned Circuit.
+    pub fn archive_view(bytes: &[u8]) -> Result<CircuitArchiveView<'_>, ArchiveError> {
+        let archive = rkyv::access::<rkyv::Archived<ArchiveEnvelopeV1>, rkyv::rancor::Error>(bytes)
+            .map_err(|error| ArchiveError::InvalidArchive(format!("{error:?}")))?;
+        if archive.magic != ARCHIVE_MAGIC {
+            return Err(ArchiveError::InvalidArchive("bad archive magic".into()));
+        }
+        if archive.profile != ARCHIVE_PROFILE_TAG {
+            return Err(ArchiveError::UnsupportedProfile);
+        }
+        Ok(CircuitArchiveView { archive })
+    }
+
+    /// Reads an archive, validates its structure and QCI semantics, and returns
+    /// an owned Circuit. Use `archive_view` for zero-copy inspection.
+    pub fn from_archive(bytes: &[u8]) -> Result<Self, ArchiveError> {
+        let view = Self::archive_view(bytes)?;
+        let circuit = rkyv::deserialize::<Circuit, rkyv::rancor::Error>(&view.archive.circuit)
+            .map_err(|error| ArchiveError::Decode(format!("{error:?}")))?;
+        circuit.validate()?;
+        Ok(circuit)
+    }
 }
 
 fn check_qubit(q: u32, count: u32, operation: usize) -> Result<(), ValidationError> {
@@ -770,4 +878,69 @@ mod tests {
         let mut m=Circuit::new(1); m.num_clbits=1; m.operations.push(Operation::Measure{qubit:0,target:0,op_id:None});
         assert!(matches!(run_statevector(&m),Err(ExecutionError::UnsupportedOperation(0))));
     }
+
+    #[cfg(feature = "archive")]
+    #[test]
+    fn archive_round_trip_preserves_qci_semantics() {
+        let mut circuit = Circuit::new(3);
+        circuit.num_clbits = 2;
+        circuit.required_features.push("dynamic.measurement".into());
+
+        let mut rotation = GateOperation::new(Gate::Rz, vec![2]);
+        rotation.params.push(Parameter::angle_radians(-0.7312345678901234));
+        rotation.controls.push(Control { qubit: 0, value: false });
+        rotation.op_id = Some("rotation-1".into());
+        circuit.operations.push(Operation::Gate(rotation));
+        circuit.operations.push(Operation::Barrier {
+            qubits: vec![2, 0, 1],
+            op_id: Some("barrier-1".into()),
+        });
+        circuit.operations.push(Operation::Measure {
+            qubit: 2,
+            target: 1,
+            op_id: Some("measure-1".into()),
+        });
+        circuit.operations.push(Operation::Reset { qubit: 1, op_id: None });
+
+        let bytes = circuit.to_archive().unwrap();
+        let view = Circuit::archive_view(&bytes).unwrap();
+        assert_eq!(view.profile_version(), ARCHIVE_PROFILE_VERSION);
+        assert_eq!(view.circuit().num_qubits, 3);
+        assert_eq!(view.circuit().operations.len(), 4);
+
+        let decoded = Circuit::from_archive(&bytes).unwrap();
+        assert_eq!(decoded, circuit);
+        let Operation::Gate(decoded_rotation) = &decoded.operations[0] else {
+            panic!("gate operation expected");
+        };
+        assert_eq!(
+            decoded_rotation.params[0].value.to_bits(),
+            (-0.7312345678901234_f64).to_bits()
+        );
+        assert_eq!(decoded_rotation.targets, vec![2]);
+        assert_eq!(decoded_rotation.controls[0], Control { qubit: 0, value: false });
+    }
+
+    #[cfg(feature = "archive")]
+    #[test]
+    fn archive_rejects_invalid_structure_and_profile() {
+        assert!(Circuit::archive_view(&[0_u8; 32]).is_err());
+
+        let mut invalid = Circuit::new(1);
+        invalid.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
+        assert!(matches!(invalid.to_archive(), Err(ArchiveError::InvalidCircuit(_))));
+
+        let envelope = ArchiveEnvelopeV1 {
+            magic: ARCHIVE_MAGIC,
+            profile: *b"9999",
+            circuit: Circuit::new(1),
+        };
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&envelope).unwrap();
+        assert!(matches!(
+            Circuit::archive_view(&bytes),
+            Err(ArchiveError::UnsupportedProfile)
+        ));
+    }
+
+
 }
