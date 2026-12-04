@@ -16,7 +16,11 @@ QCI is Quantulatex's canonical language-neutral representation for quantum circu
 - Backend capability declarations and preflight validation for gate sets, arity, controls, measurement, reset, and required features.
 - Conservative Clifford classification for fixed gates, parameterized quarter-turn rotations, and controlled Pauli operations.
 
-The trajectory runner uses a SplitMix64 stream seeded by a caller-supplied `u64`. Replays are deterministic for the same implementation version and seed; cross-version and cross-backend bit-for-bit compatibility is not promised. Dynamic if operations, symbolic parameters, and binary transport are not implemented.
+The trajectory runner uses a SplitMix64 stream seeded by a caller-supplied `u64`. Replays are deterministic for the same implementation version and seed; cross-version and cross-backend bit-for-bit compatibility is not promised. Dynamic if operations, symbolic parameters, rkyv archives, and Cap'n Proto interchange are not implemented yet.
+
+## Serialization status
+
+The current crate uses Serde with JSON for readable fixtures, debugging, and validated round-trip tests. The platform architecture selects rkyv for Rust-to-Rust data exchange and Cap'n Proto for cross-language interchange; those formats are architectural targets and are not implemented by this crate yet. JSON is not intended to remain the high-throughput internal transport.
 
 ## Conventions
 
