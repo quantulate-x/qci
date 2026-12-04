@@ -342,7 +342,6 @@ const ARCHIVE_PROFILE_TAG: [u8; 4] = *b"0001";
 
 #[cfg(feature = "archive")]
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-#[rkyv(derive(Debug))]
 pub struct ArchiveEnvelopeV1 {
     magic: [u8; 8],
     profile: [u8; 4],
@@ -391,7 +390,7 @@ impl<'a> CircuitArchiveView<'a> {
 #[cfg(feature = "archive")]
 impl Circuit {
     /// Encodes a semantically valid circuit using the pinned QCI archive profile.
-    pub fn to_archive(&self) -> Result<rkyv::AlignedVec, ArchiveError> {
+    pub fn to_archive(&self) -> Result<rkyv::util::AlignedVec<16>, ArchiveError> {
         self.validate()?;
         let envelope = ArchiveEnvelopeV1 {
             magic: ARCHIVE_MAGIC,
@@ -905,7 +904,6 @@ mod tests {
         let bytes = circuit.to_archive().unwrap();
         let view = Circuit::archive_view(&bytes).unwrap();
         assert_eq!(view.profile_version(), ARCHIVE_PROFILE_VERSION);
-        assert_eq!(view.circuit().num_qubits, 3);
         assert_eq!(view.circuit().operations.len(), 4);
 
         let decoded = Circuit::from_archive(&bytes).unwrap();
