@@ -20,7 +20,7 @@ The trajectory runner uses a SplitMix64 stream seeded by a caller-supplied `u64`
 
 ## Serialization status
 
-The current crate uses Serde with JSON for readable fixtures, debugging, and validated round-trip tests. Components within one process pass `Circuit` and `Operation` values/references directly; the simulation path does not JSON-encode or decode circuits. Serde derives do not serialize anything unless a serializer is explicitly invoked. The platform architecture selects rkyv for Rust process-boundary exchange and Cap'n Proto for cross-language interchange; those formats are architectural targets and are not implemented by this crate yet. JSON is not intended to remain the high-throughput internal transport.
+The optional `json` feature provides Serde/JSON support for readable fixtures, debugging, and validated round-trip tests; it is disabled by default. The core QCI types and validation do not depend on Serde, and the QSim dependency therefore does not need to compile or invoke JSON support. Components within one process pass `Circuit` and `Operation` values/references directly; the simulation path does not JSON-encode or decode circuits. Serde derives do not serialize anything unless a serializer is explicitly invoked. The platform architecture selects rkyv for Rust process-boundary exchange and Cap'n Proto for cross-language interchange; those formats are architectural targets and are not implemented by this crate yet. JSON is not intended to remain the high-throughput internal transport.
 
 ## Conventions
 
@@ -32,6 +32,6 @@ The current crate uses Serde with JSON for readable fixtures, debugging, and val
 
 ## Development
 
-Run cargo test, cargo fmt --check, and cargo clippy --all-targets --all-features -- -D warnings.
+Run `cargo test`, `cargo test --all-features`, `cargo fmt --check`, and `cargo clippy --all-targets --all-features -- -D warnings`. Enable JSON explicitly with `--features json` when using `to_json` or `from_json`.
 
 See the QCI specification in the Quantulatex docs repository for the normative contract.
