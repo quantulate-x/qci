@@ -5,8 +5,6 @@ pub const IR_VERSION: &str = "1.0";
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
-
-
 pub struct Circuit {
     pub ir_version: String,
     pub num_qubits: u32,
@@ -66,8 +64,6 @@ impl Circuit {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
-
-
 pub enum Operation {
     Gate(GateOperation),
     Measure { qubit: u32, target: u32,  op_id: Option<String> },
@@ -86,8 +82,6 @@ impl Operation {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
-
-
 pub struct GateOperation {
     pub gate: Gate,
     pub targets: Vec<u32>,
@@ -149,7 +143,6 @@ impl GateOperation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
-
 pub enum Gate {
     I, X, Y, Z, H, S,
      Sdg,
@@ -176,14 +169,10 @@ impl Gate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
-
-
 pub struct Control { pub qubit: u32,  pub value: bool }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
-
-
 pub struct Parameter {
     
     pub parameter_type: ParameterType,
@@ -198,7 +187,6 @@ impl Parameter {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "archive", derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize))]
-
 pub enum ParameterType {
     
     AngleF64Rad,
