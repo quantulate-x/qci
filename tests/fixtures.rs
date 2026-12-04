@@ -1,3 +1,5 @@
+#![cfg(feature = "json")]
+
 use quantulatex_qci::{run_statevector, Circuit};
 use num_complex::Complex64;
 
