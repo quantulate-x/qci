@@ -1,5 +1,5 @@
 [package]
-name = "quantulatex-qci"
+name = "quantulate-x-qci"
 version = "0.1.0"
 edition = "2021"
 description = "Quantulate-X Circuit Intermediate Representation"
