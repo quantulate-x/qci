@@ -1,6 +1,6 @@
-# Quantulate-X QCI
+# Quosep QCI
 
-QCI is the canonical, language-neutral quantum circuit intermediate representation for Quantulate-X. It defines circuit structure and operation semantics without implementing execution, simulation backends, backend capability negotiation, or general-purpose serialization adapters.
+QCI is the canonical, language-neutral quantum circuit intermediate representation for Quosep. It defines circuit structure and operation semantics without implementing execution, simulation backends, backend capability negotiation, or general-purpose serialization adapters.
 
 ## Responsibilities
 
@@ -32,4 +32,4 @@ JSON serialization and compatibility are intentionally not provided.
 
 Run `cargo test`, `cargo test --all-features`, `cargo fmt --check`, and `cargo clippy --all-targets --all-features -- -D warnings`. Enable `archive` when using `to_archive`, `archive_view`, or `from_archive`.
 
-See the QCI specification in the Quantulate-X docs repository for the normative contract.
+See the QCI specification in the Quosep docs repository for the normative contract.
