@@ -16,7 +16,7 @@ QCI does not execute circuits. State-vector reference execution, seeded trajecto
 
 The Rust API is the in-process representation. Components in the same process pass typed `Circuit` and `Operation` values, references, and owned buffers directly; they do not serialize the IR just to call another component.
 
-The optional `archive` feature implements the pinned rkyv 0.8.18 archive profile v1 for compatible Rust process-boundary exchange. It provides validated zero-copy views and owned decoding. This feature is disabled by default. Cross-language interchange will be designed separately when the Cap'n Proto contract is implemented.
+The optional `archive` feature implements the pinned rkyv 0.8.18 archive profile v1 for compatible Rust process-boundary exchange. It provides validated zero-copy views and owned decoding. This feature is disabled by default. The initial QCI 1.0 Cap'n Proto schema is in `schemas/qci.capnp` and is compiled in CI. Generated Rust/BEAM bindings and cross-language conformance fixtures remain pending.
 
 JSON serialization and compatibility are intentionally not provided.
 
