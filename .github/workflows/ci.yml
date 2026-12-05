@@ -14,6 +14,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Cap'n Proto compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y capnproto
+      - name: Validate QCI Cap'n Proto schema
+        run: |
+          mkdir -p /tmp/qci-capnp
+          capnp compile -oc++:/tmp/qci-capnp schemas/qci.capnp
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
