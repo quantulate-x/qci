@@ -1,8 +1,8 @@
 [package]
-name = "quantulate-x-qci"
+name = "quosep-qci"
 version = "0.1.0"
 edition = "2021"
-description = "Quantulate-X Circuit Intermediate Representation"
+description = "Quosep Circuit Intermediate Representation"
 
 [features]
 default = []
